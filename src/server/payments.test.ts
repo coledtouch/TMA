@@ -208,6 +208,26 @@ describe('payment.captureOrder', () => {
     expect(h.ok('me.bootstrap', {}, jordan).students[0].activities[0]).toMatchObject({ paidDirectCents: 185000, remainingCents: 0 });
   });
 
+  it('does not capture an order for a student withdrawn from the trip since it was created', () => {
+    const gateway = createFakePaymentGateway();
+    const h = harness({ payments: gateway });
+    const jordan = h.signIn(PARENT);
+    const order = h.ok('payment.createOrder', { studentId: 'S0001', activityId: 'FL27', amountCents: 10000, coverFee: false }, jordan);
+    const enrollment = h.services.db.tables.Enrollments?.find((r) => r.StudentID === 'S0001' && r.ActivityID === 'FL27');
+    if (enrollment) enrollment.Status = 'Withdrawn';
+    let captures = 0;
+    const counting = gateway.captureOrder;
+    gateway.captureOrder = (id, req) => {
+      captures += 1;
+      return counting(id, req);
+    };
+    expect(h.err('payment.captureOrder', { orderId: order.orderId }, jordan)).toEqual({
+      code: 'PAYMENT_FAILED',
+      message: expect.stringMatching(/no longer signed up as going .* you were not charged/),
+    });
+    expect(captures).toBe(0);
+  });
+
   it('after an unconfirmed capture, a retry asks PayPal again and finds the payment the treasurer recorded', () => {
     const fake = createFakePaymentGateway();
     let lost = true;

@@ -172,6 +172,9 @@ function storeCode(ctx: Ctx, secret: string, email: string, code: string): void 
   ctx.s.cache.put(`otp:${email}`, JSON.stringify(entry), CODE_TTL_SECONDS);
 }
 
+/** Longest wait for the script lock before a code check gives up (the code stays valid). */
+export const VERIFY_LOCK_WAIT_MS = 3000;
+
 /** auth.verifyCode: at most 5 attempts per issued code; success deletes the code and returns a session. */
 export function verifyCode(ctx: Ctx, params: v.Params): { token: string; expiresAt: IsoDateTime } {
   const email = v.email(params.email);
@@ -181,27 +184,45 @@ export function verifyCode(ctx: Ctx, params: v.Params): { token: string; expires
   const secret = requireSecret(ctx);
 
   const key = `otp:${email}`;
-  const entry = readOtp(ctx.s.cache.get(key));
-  if (!entry || entry.x <= ctx.now.getTime()) {
+  // Read, compare and count the try as one step. Apps Script runs many requests at once: without
+  // the lock, a burst of guesses would each read "0 tries so far" and the limit of 5 would not hold.
+  const check = (): string | null => {
+    const entry = readOtp(ctx.s.cache.get(key));
+    if (!entry || entry.x <= ctx.now.getTime()) {
+      ctx.s.cache.remove(key);
+      return 'That code has expired. Please request a new one.';
+    }
+    if (entry.a >= MAX_CODE_ATTEMPTS) {
+      ctx.s.cache.remove(key);
+      return 'Too many tries. Please request a new code.';
+    }
+    if (!safeEqual(entry.h, otpHash(ctx, secret, email, code))) {
+      entry.a += 1;
+      const ttl = Math.ceil((entry.x - ctx.now.getTime()) / 1000);
+      if (entry.a >= MAX_CODE_ATTEMPTS || ttl <= 0) ctx.s.cache.remove(key);
+      else ctx.s.cache.put(key, JSON.stringify(entry), ttl);
+      return entry.a >= MAX_CODE_ATTEMPTS ? 'Too many tries. Please request a new code.' : "That code isn't right. Please check the email and try again.";
+    }
     ctx.s.cache.remove(key);
-    fail('UNAUTHORIZED', 'That code has expired. Please request a new one.');
+    return null;
+  };
+  let problem: string | null = null;
+  let checked = false;
+  const run = (): void => {
+    problem = check();
+    checked = true;
+  };
+  try {
+    ctx.s.withLock(run, { waitMs: VERIFY_LOCK_WAIT_MS });
+  } catch (err) {
+    // A long sync holds the lock: signing in must not wait on it, so check without it this once.
+    // (Not when the check ran and only releasing the lock failed: the code is already used up.)
+    if (!checked) {
+      ctx.s.logger.error('Sign-in code checked without the lock (busy)', errorMessage(err));
+      run();
+    }
   }
-  const otp = entry as OtpEntry;
-  if (otp.a >= MAX_CODE_ATTEMPTS) {
-    ctx.s.cache.remove(key);
-    fail('UNAUTHORIZED', 'Too many tries. Please request a new code.');
-  }
-  if (!safeEqual(otp.h, otpHash(ctx, secret, email, code))) {
-    otp.a += 1;
-    const ttl = Math.ceil((otp.x - ctx.now.getTime()) / 1000);
-    if (otp.a >= MAX_CODE_ATTEMPTS || ttl <= 0) ctx.s.cache.remove(key);
-    else ctx.s.cache.put(key, JSON.stringify(otp), ttl);
-    fail(
-      'UNAUTHORIZED',
-      otp.a >= MAX_CODE_ATTEMPTS ? 'Too many tries. Please request a new code.' : "That code isn't right. Please check the email and try again.",
-    );
-  }
-  ctx.s.cache.remove(key);
+  if (problem) fail('UNAUTHORIZED', problem);
   const session = issueToken(ctx, email, secret);
   recordSignIn(ctx, email); // best effort: never fails or holds up the sign-in
   return session;

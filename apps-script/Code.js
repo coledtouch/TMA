@@ -971,6 +971,7 @@ var TMA = (() => {
       /** Last enrollment row wins for a (student, activity) pair; order of first appearance is kept. */
       __publicField(this, "enrollmentsByStudent", /* @__PURE__ */ new Map());
       __publicField(this, "activities", /* @__PURE__ */ new Map());
+      var _a;
       for (const a of input.activities) if (!this.activities.has(idKey(a.id))) this.activities.set(idKey(a.id), a);
       for (const row of input.ledger) {
         if (!row.studentId || !row.amountCents) continue;
@@ -982,11 +983,13 @@ var TMA = (() => {
         if (p.status === "Completed") add(this.directByPair, pairKey(p.studentId, p.activityId), p.amountCents);
         else if (p.status === "Pending") add(this.clearingByPair, pairKey(p.studentId, p.activityId), p.amountCents);
       }
-      for (const r of input.redemptions) {
-        if (r.status !== "Pending" || !r.studentId) continue;
+      const reserve = (r) => {
+        if (!r.studentId) return;
         add(this.pendingByStudent, idKey(r.studentId), r.amountCents);
         if (r.activityId) add(this.pendingByPair, pairKey(r.studentId, r.activityId), r.amountCents);
-      }
+      };
+      for (const r of input.redemptions) if (r.status === "Pending") reserve(r);
+      for (const r of (_a = input.awaitingPosting) != null ? _a : []) if (r.status === "Approved") reserve(r);
       for (const e of input.enrollments) {
         const key = idKey(e.studentId);
         let byActivity = this.enrollmentsByStudent.get(key);
@@ -1345,8 +1348,8 @@ var TMA = (() => {
     const s = lettersOnly(str(value));
     if (!s) return fallback;
     if (s === "active" || s === "verified" || s === "approved") return "Active";
-    if (s === "pending" || s === "new" || s === "review") return "Pending";
-    if (["inactive", "archived", "merged", "rejected", "graduated", "left", "closed", "removed"].includes(s)) {
+    if (["pending", "new", "review", "unverified", "notverified", "notapproved", "waiting", "hold", "onhold"].includes(s)) return "Pending";
+    if (["inactive", "archived", "merged", "rejected", "graduated", "left", "closed", "removed", "denied", "declined", "blocked", "spam", "duplicate", "no"].includes(s)) {
       return "Inactive";
     }
     return fallback;
@@ -1355,7 +1358,7 @@ var TMA = (() => {
     const s = lettersOnly(str(value));
     if (!s) return "Going";
     if (s.startsWith("wait")) return "Waitlist";
-    if (["withdrawn", "withdrew", "withdraw", "cancelled", "canceled", "notgoing", "dropped", "no"].includes(s)) {
+    if (["withdrawn", "withdrew", "withdraw", "cancelled", "canceled", "notgoing", "notattending", "dropped", "drop", "removed", "quit", "declined", "refunded", "out", "no"].includes(s)) {
       return "Withdrawn";
     }
     return "Going";
@@ -1379,9 +1382,9 @@ var TMA = (() => {
   function paymentStatus(value) {
     const s = lettersOnly(str(value));
     if (!s) return "Completed";
-    if (s.startsWith("pend")) return "Pending";
+    if (/^(pend|process|clearing|await|hold|onhold|notreceived|unpaid|notpaid)/.test(s)) return "Pending";
     if (s.startsWith("refund")) return "Refunded";
-    if (/^(fail|declin|void|cancel|bounce|reject)/.test(s)) return "Failed";
+    if (/^(fail|declin|void|cancel|bounce|reject|nsf|return|chargeback|chargedback|revers|disput|insufficient|stopped|stoppayment)/.test(s)) return "Failed";
     return "Completed";
   }
   function redemptionStatus(value) {
@@ -1969,6 +1972,13 @@ var TMA = (() => {
       const key = idKey(id2);
       return (_a = this.redemptions().find((r) => idKey(r.id) === key)) != null ? _a : null;
     }
+    /** Approved in the sheet, not yet handled by the sync (no Notified), and no Ledger row carries the request ID. */
+    redemptionsAwaitingPosting() {
+      const waiting = this.redemptions().filter((r) => r.status === "Approved" && !r.notifiedAt && r.amountCents > 0);
+      if (waiting.length === 0) return waiting;
+      const posted = new Set(this.ledger().map((l) => l.reference ? idKey(l.reference) : ""));
+      return waiting.filter((r) => !posted.has(idKey(r.id)));
+    }
     books() {
       return this.memo(
         "books",
@@ -1977,6 +1987,7 @@ var TMA = (() => {
           ledger: this.ledger(),
           payments: this.payments(),
           redemptions: this.redemptions(),
+          awaitingPosting: this.redemptionsAwaitingPosting(),
           enrollments: this.enrollments(),
           activities: this.activities()
         })
@@ -2762,7 +2773,10 @@ var TMA = (() => {
     for (const f of ctx.m.families()) if (f.status !== "Inactive") out.push(...familyRecipients(f));
     ctx.m.preferences().forEach((_, email2) => out.push(email2));
     for (const d of ctx.m.devices()) if (d.email) out.push(d.email);
-    return unique(out.filter(isEmail));
+    return unique(out.filter(isEmail)).filter((email2) => {
+      var _a;
+      return ((_a = ctx.m.familyForEmail(email2)) == null ? void 0 : _a.status) !== "Inactive";
+    });
   }
   function notifyFamily(ctx, family, notice) {
     if (!family || family.status === "Inactive") return zeroCounts();
@@ -3317,8 +3331,9 @@ var TMA = (() => {
     const email2 = email(params.email);
     const secret = requireSecret(ctx);
     const perHour = ctx.s.mode === "demo" ? 100 : CODES_PER_HOUR;
-    rateLimit(ctx, `otp-rl:${email2}`, perHour, 3600, "Too many codes requested for this email. Please wait an hour and try again.");
+    const tooManyForEmail = "Too many codes requested for this email. Please wait an hour and try again.";
     if (ctx.s.mode === "demo") {
+      rateLimit(ctx, `otp-rl:${email2}`, perHour, 3600, tooManyForEmail);
       const devCode = newCode(ctx);
       storeCode(ctx, secret, email2, devCode);
       return { sent: true, devCode };
@@ -3346,6 +3361,7 @@ var TMA = (() => {
         throw err;
       }
     }
+    rateLimit(ctx, `otp-rl:${email2}`, perHour, 3600, tooManyForEmail);
     const code = newCode(ctx);
     const settings = ctx.m.settings();
     const { html, text: text2 } = renderEmail({
@@ -3378,6 +3394,7 @@ var TMA = (() => {
     const entry = { h: otpHash(ctx, secret, email2, code), a: 0, x: ctx.now.getTime() + CODE_TTL_SECONDS * 1e3 };
     ctx.s.cache.put(`otp:${email2}`, JSON.stringify(entry), CODE_TTL_SECONDS);
   }
+  var VERIFY_LOCK_WAIT_MS = 3e3;
   function verifyCode(ctx, params) {
     const email2 = email(params.email);
     const rawCode = typeof params.code === "number" ? String(params.code).padStart(6, "0") : params.code;
@@ -3385,27 +3402,41 @@ var TMA = (() => {
     if (!/^\d{6}$/.test(code)) badRequest("Enter the 6-digit code from the email.");
     const secret = requireSecret(ctx);
     const key = `otp:${email2}`;
-    const entry = readOtp(ctx.s.cache.get(key));
-    if (!entry || entry.x <= ctx.now.getTime()) {
+    const check = () => {
+      const entry = readOtp(ctx.s.cache.get(key));
+      if (!entry || entry.x <= ctx.now.getTime()) {
+        ctx.s.cache.remove(key);
+        return "That code has expired. Please request a new one.";
+      }
+      if (entry.a >= MAX_CODE_ATTEMPTS) {
+        ctx.s.cache.remove(key);
+        return "Too many tries. Please request a new code.";
+      }
+      if (!safeEqual(entry.h, otpHash(ctx, secret, email2, code))) {
+        entry.a += 1;
+        const ttl = Math.ceil((entry.x - ctx.now.getTime()) / 1e3);
+        if (entry.a >= MAX_CODE_ATTEMPTS || ttl <= 0) ctx.s.cache.remove(key);
+        else ctx.s.cache.put(key, JSON.stringify(entry), ttl);
+        return entry.a >= MAX_CODE_ATTEMPTS ? "Too many tries. Please request a new code." : "That code isn't right. Please check the email and try again.";
+      }
       ctx.s.cache.remove(key);
-      fail("UNAUTHORIZED", "That code has expired. Please request a new one.");
+      return null;
+    };
+    let problem = null;
+    let checked = false;
+    const run = () => {
+      problem = check();
+      checked = true;
+    };
+    try {
+      ctx.s.withLock(run, { waitMs: VERIFY_LOCK_WAIT_MS });
+    } catch (err) {
+      if (!checked) {
+        ctx.s.logger.error("Sign-in code checked without the lock (busy)", errorMessage(err));
+        run();
+      }
     }
-    const otp = entry;
-    if (otp.a >= MAX_CODE_ATTEMPTS) {
-      ctx.s.cache.remove(key);
-      fail("UNAUTHORIZED", "Too many tries. Please request a new code.");
-    }
-    if (!safeEqual(otp.h, otpHash(ctx, secret, email2, code))) {
-      otp.a += 1;
-      const ttl = Math.ceil((otp.x - ctx.now.getTime()) / 1e3);
-      if (otp.a >= MAX_CODE_ATTEMPTS || ttl <= 0) ctx.s.cache.remove(key);
-      else ctx.s.cache.put(key, JSON.stringify(otp), ttl);
-      fail(
-        "UNAUTHORIZED",
-        otp.a >= MAX_CODE_ATTEMPTS ? "Too many tries. Please request a new code." : "That code isn't right. Please check the email and try again."
-      );
-    }
-    ctx.s.cache.remove(key);
+    if (problem) fail("UNAUTHORIZED", problem);
     const session = issueToken(ctx, email2, secret);
     recordSignIn(ctx, email2);
     return session;
@@ -3487,11 +3518,14 @@ var TMA = (() => {
     const mine = (studentId) => verified.has(idKey(studentId));
     const prefs = prefsFor(ctx, email2);
     const guardian2 = family == null ? void 0 : family.guardians.find((g) => g.email === email2);
+    const outsider = !admin && (!family || family.status === "Inactive");
+    const forEveryone = (audience) => audience.schools.length === 0 && audience.ensembles.length === 0;
+    const sees = (audience) => outsider ? forEveryone(audience) : audienceMatches(audience, prefs);
     const announcements = newestFirst(
-      m.announcements().filter((a) => a.sent && (admin || audienceMatches(a.audience, prefs))),
+      m.announcements().filter((a) => a.sent && (admin || sees(a.audience))),
       (a) => a.date || a.sentAt || ""
     ).slice(0, MAX_NEWS).map(toAnnouncement);
-    const events = m.events().filter((e) => e.date >= ctx.today && audienceMatches(e.audience, prefs)).sort((a, b) => a.date === b.date ? a.row - b.row : a.date < b.date ? -1 : 1).slice(0, MAX_NEWS).map(toEvent);
+    const events = m.events().filter((e) => e.date >= ctx.today && sees(e.audience)).sort((a, b) => a.date === b.date ? a.row - b.row : a.date < b.date ? -1 : 1).slice(0, MAX_NEWS).map(toEvent);
     return {
       me: {
         email: email2,
@@ -4402,9 +4436,20 @@ var TMA = (() => {
     const current = ctx.m.studentsOfFamily(family.id);
     const updates = [];
     const added = [];
+    const withIds = new Set(input.students.filter((s) => s.id).map((s) => idKey(s.id)));
+    const claimed = /* @__PURE__ */ new Set();
+    const nameKey = (first, last) => `${first.trim().toLowerCase()}|${last.trim().toLowerCase()}`;
     for (const s of input.students) {
       if (!s.id) {
-        added.push(s);
+        const twin = current.find(
+          (c) => c.status === "Pending" && !withIds.has(idKey(c.id)) && !claimed.has(idKey(c.id)) && nameKey(c.firstName, c.lastName) === nameKey(s.firstName, s.lastName)
+        );
+        if (twin) {
+          claimed.add(idKey(twin.id));
+          updates.push({ rec: twin, input: s });
+        } else {
+          added.push(s);
+        }
         continue;
       }
       const rec = current.find((c) => idKey(c.id) === idKey(s.id));
@@ -4657,7 +4702,7 @@ var TMA = (() => {
     return (_a = ctx.m.payments().find((p) => p.reference !== "" && keys.has(idKey(p.reference)))) != null ? _a : null;
   }
   function captureOrder(ctx, email2, params) {
-    var _a, _b, _c, _d, _e, _f, _g;
+    var _a, _b, _c, _d, _e;
     const orderId = id(params.orderId, "Order");
     if (!ORDER_ID_RE.test(orderId)) badRequest("Order is invalid.");
     const order = readOrder(ctx.s.cache.get(orderKey(orderId)));
@@ -4670,7 +4715,15 @@ var TMA = (() => {
     const firstName = (_a = student2 == null ? void 0 : student2.firstName) != null ? _a : order.studentId;
     const activityName2 = (_b = activity == null ? void 0 : activity.name) != null ? _b : order.activityId;
     if (!order.captureId && !order.unconfirmed) {
-      const left = (_d = (_c = ctx.m.books().account(order.studentId, order.activityId)) == null ? void 0 : _c.remainingCents) != null ? _d : 0;
+      const account = ctx.m.books().account(order.studentId, order.activityId);
+      if (!account || account.enrollmentStatus !== "Going" || (activity == null ? void 0 : activity.status) !== "Open") {
+        ctx.log("payment", `${orderId}: not captured; ${order.studentId} is no longer going on ${order.activityId}, or it is closed`);
+        fail(
+          "PAYMENT_FAILED",
+          `${firstName} is no longer signed up as going on ${activityName2}, or it has closed, so this payment was stopped and you were not charged. Please contact TMA.`
+        );
+      }
+      const left = account.remainingCents;
       if (order.amountCents > left) {
         ctx.log("payment", `${orderId}: not captured; ${formatCents(order.amountCents)} is more than the ${formatCents(left)} left for ${order.studentId} / ${order.activityId}`);
         fail(
@@ -4691,7 +4744,7 @@ var TMA = (() => {
     }
     if (result.status === "UNKNOWN") {
       ctx.s.cache.put(orderKey(orderId), JSON.stringify({ ...order, unconfirmed: true }), ORDER_TTL_SECONDS);
-      const detail = `${orderId}: PayPal did not confirm the capture of ${formatCents(order.grossCents)} (${(_e = result.message) != null ? _e : "no answer"}); check PayPal (${email2}, ${order.studentId}, ${order.activityId})`;
+      const detail = `${orderId}: PayPal did not confirm the capture of ${formatCents(order.grossCents)} (${(_c = result.message) != null ? _c : "no answer"}); check PayPal (${email2}, ${order.studentId}, ${order.activityId})`;
       ctx.log("payment-error", detail);
       ctx.s.logger.error("Capture outcome unknown", detail);
       if (!order.unconfirmed) notifyAdmins(ctx, paymentUnconfirmedNotice(firstName, activityName2, order.grossCents, orderId));
@@ -4739,7 +4792,7 @@ var TMA = (() => {
     if (!recorded) throw new Error(`Payment ${reference} was not saved`);
     if (order.unconfirmed) notifyAdmins(ctx, paymentRecordedAfterReviewNotice(firstName, activityName2, order.grossCents, orderId, reference, status === "Pending"));
     if (status === "Completed") {
-      const remaining = (_g = (_f = ctx.m.books().account(order.studentId, order.activityId)) == null ? void 0 : _f.remainingCents) != null ? _g : 0;
+      const remaining = (_e = (_d = ctx.m.books().account(order.studentId, order.activityId)) == null ? void 0 : _d.remainingCents) != null ? _e : 0;
       notifyFamily(
         ctx,
         ctx.m.familyById(order.familyId),
@@ -4874,7 +4927,7 @@ var TMA = (() => {
     return notifyFamily(ctx, family, redemptionDeniedNotice(rec.amountCents, activityName2, rec.adminNote, rec.id));
   }
   function decideRedemption(ctx, adminEmail, params) {
-    var _a, _b, _c, _d;
+    var _a, _b;
     const id2 = id(params.id, "Request");
     const decision = oneOf(params.decision, "Decision", ["Approved", "Denied"]);
     const adminNote = optText(params.adminNote, "Note", LIMITS.note, true);
@@ -4891,7 +4944,15 @@ var TMA = (() => {
       if (rec.amountCents > available) {
         conflict(`${name} only has ${formatCents(available)} available, less than the ${formatCents(rec.amountCents)} requested. Deny it or ask the family to request less.`);
       }
-      const remaining = (_c = (_b = books.account(rec.studentId, rec.activityId)) == null ? void 0 : _b.remainingCents) != null ? _c : 0;
+      const account = books.account(rec.studentId, rec.activityId);
+      const activity = ctx.m.activityById(rec.activityId);
+      if (!account || account.enrollmentStatus !== "Going") {
+        conflict(`${name} is no longer signed up as going on this activity. Deny the request, or fix the Enrollments tab first.`);
+      }
+      if ((activity == null ? void 0 : activity.status) !== "Open") {
+        conflict("This activity is closed. Deny the request, or reopen the activity in the Activities tab first.");
+      }
+      const remaining = account.remainingCents;
       if (rec.amountCents > remaining) {
         conflict(`Only ${formatCents(remaining)} is left to pay on this activity, less than the ${formatCents(rec.amountCents)} requested.`);
       }
@@ -4906,7 +4967,7 @@ var TMA = (() => {
     };
     ctx.db.update("Redemptions", rec.row, patch);
     ctx.log("redemption", `${rec.id}: ${decision.toLowerCase()} by ${adminEmail}`);
-    const updated = (_d = ctx.m.redemptionById(rec.id)) != null ? _d : rec;
+    const updated = (_b = ctx.m.redemptionById(rec.id)) != null ? _b : rec;
     notifyDecision(ctx, updated);
     return { redemption: toRedemption(updated) };
   }

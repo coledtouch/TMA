@@ -61,8 +61,14 @@ export function buildBootstrap(ctx: Ctx, email: string): Bootstrap {
   const prefs = prefsFor(ctx, email);
   const guardian = family?.guardians.find((g) => g.email === email);
 
+  // Anyone can sign in with any email. Without a household TMA knows (none yet, or one it turned
+  // down), a person sees only what was sent to everyone, not news and events for a school or group.
+  const outsider = !admin && (!family || family.status === 'Inactive');
+  const forEveryone = (audience: { schools: string[]; ensembles: string[] }) => audience.schools.length === 0 && audience.ensembles.length === 0;
+  const sees = (audience: { schools: string[]; ensembles: string[] }) => (outsider ? forEveryone(audience) : audienceMatches(audience, prefs));
+
   const announcements = newestFirst(
-    m.announcements().filter((a) => a.sent && (admin || audienceMatches(a.audience, prefs))),
+    m.announcements().filter((a) => a.sent && (admin || sees(a.audience))),
     (a) => a.date || a.sentAt || '',
   )
     .slice(0, MAX_NEWS)
@@ -70,7 +76,7 @@ export function buildBootstrap(ctx: Ctx, email: string): Bootstrap {
 
   const events = m
     .events()
-    .filter((e) => e.date >= ctx.today && audienceMatches(e.audience, prefs))
+    .filter((e) => e.date >= ctx.today && sees(e.audience))
     .sort((a, b) => (a.date === b.date ? a.row - b.row : a.date < b.date ? -1 : 1))
     .slice(0, MAX_NEWS)
     .map(toEvent);

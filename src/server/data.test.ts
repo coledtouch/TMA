@@ -32,6 +32,15 @@ describe('status/kind parsers', () => {
     expect(redemptionStatus('')).toBe('Pending');
   });
 
+  it('never reads a refusal, a returned check or a student who left as approved, paid or going', () => {
+    for (const word of ['NSF', 'Returned', 'Chargeback', 'Reversed', 'Disputed', 'Insufficient funds']) expect(paymentStatus(word), word).toBe('Failed');
+    for (const word of ['Processing', 'On hold', 'Unpaid', 'Not received']) expect(paymentStatus(word), word).toBe('Pending');
+    for (const word of ['Paid', 'Cleared', 'Received', 'Deposited']) expect(paymentStatus(word), word).toBe('Completed');
+    for (const word of ['Not attending', 'Removed', 'Quit', 'Declined', 'Refunded']) expect(enrollmentStatus(word), word).toBe('Withdrawn');
+    for (const word of ['Denied', 'Declined', 'Blocked', 'Spam', 'Duplicate']) expect(recordStatus(word, 'Active'), word).toBe('Inactive');
+    for (const word of ['Unverified', 'Not approved', 'On hold']) expect(recordStatus(word, 'Active'), word).toBe('Pending');
+  });
+
   it('understands what treasurers type', () => {
     expect(recordStatus('inactive', 'Active')).toBe('Inactive');
     expect(recordStatus('PENDING', 'Active')).toBe('Pending');
