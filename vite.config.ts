@@ -6,6 +6,9 @@ import { VitePWA } from 'vite-plugin-pwa';
 
 const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version: string };
 
+/** Built against a real backend (the deploy workflow sets VITE_API_URL); otherwise the demo-only build. */
+const LIVE_BUILD = Boolean(process.env.VITE_API_URL);
+
 // Relative base so the same build works at https://<user>.github.io/<repo>/,
 // on any other static host, or at a custom domain root. Routing is hash-based.
 export default defineConfig({
@@ -27,7 +30,10 @@ export default defineConfig({
         globPatterns: ['**/*.{js,css,html,png,svg,webp,jpg,woff2}'],
         // Published but never shown in the app, so phones don't store them: the artwork
         // `npm run icons` starts from, and the logo emails load from the site.
-        globIgnores: ['brand/tma-music-logo-source.webp', 'brand/tma-logo-email.png'],
+        // A live build also leaves out the in-browser demo backend (a quarter of the download):
+        // families never open it, and "?demo" loads it when asked. The demo-only build keeps it,
+        // so that site still opens offline.
+        globIgnores: ['brand/tma-music-logo-source.webp', 'brand/tma-logo-email.png', ...(LIVE_BUILD ? ['assets/demo-*.js'] : [])],
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
       },
       devOptions: { enabled: false, type: 'module' },
@@ -55,6 +61,12 @@ export default defineConfig({
   build: {
     target: 'es2020',
     sourcemap: true,
+    rollupOptions: {
+      output: {
+        // A name the precache list can leave out (see globIgnores).
+        chunkFileNames: (chunk) => (chunk.facadeModuleId?.replace(/\\/g, '/').includes('/src/demo/') ? 'assets/demo-[hash].js' : 'assets/[name]-[hash].js'),
+      },
+    },
   },
   test: {
     globals: true,

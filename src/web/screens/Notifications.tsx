@@ -298,8 +298,8 @@ function PushSection() {
           </p>
           <ol className="steps">
             <li>
-              Tap the <strong>Share</strong> button <Icon name="share" size={16} /> at the bottom of
-              Safari.
+              Open this page in <strong>Safari</strong>, then tap the <strong>Share</strong> button{' '}
+              <Icon name="share" size={16} /> (at the bottom on iPhone, at the top on iPad).
             </li>
             <li>
               Scroll down and tap <strong>Add to Home Screen</strong>{' '}

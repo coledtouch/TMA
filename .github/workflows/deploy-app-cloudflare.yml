@@ -79,10 +79,12 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Test the front-door Worker
+      # The whole suite, not only the front-door Worker's: this job publishes what
+      # families use, and CI runs beside it, not before it.
+      - name: Typecheck and test everything
         run: |
-          npx vitest run --config workers/app/vitest.config.ts
-          npx tsc -p workers/app/tsconfig.json --noEmit
+          npm run typecheck
+          npm test
 
       - name: Build the web app
         run: npm run build:web
