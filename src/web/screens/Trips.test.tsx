@@ -34,6 +34,18 @@ vi.mock('../components/PayPalCheckout', () => ({
         <button type="button" onClick={() => props.onError('Card declined.')}>
           Simulate PayPal error
         </button>
+        <button type="button" onClick={() => props.onProcessing?.(true)}>
+          Simulate capture started
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            props.onProcessing?.(false);
+            props.onError("We couldn't confirm your payment.", { uncertain: true });
+          }}
+        >
+          Simulate unconfirmed capture
+        </button>
       </div>
     );
   },
@@ -269,6 +281,24 @@ describe('Trips', () => {
       await user.click(within(averyCard()).getByRole('button', { name: 'Pay online' }));
       await user.click(screen.getByRole('button', { name: 'Simulate PayPal error' }));
       expect(screen.getByRole('alert')).toHaveTextContent('Card declined.');
+    });
+
+    it("stays open while a payment is finishing, then blocks a second payment when it couldn't be confirmed", async () => {
+      const { harness, user } = setup();
+      await user.click(within(averyCard()).getByRole('button', { name: 'Pay online' }));
+      const dialog = screen.getByRole('dialog', { name: 'Pay online' });
+      await user.click(within(dialog).getByRole('button', { name: 'Simulate capture started' }));
+      await user.keyboard('{Escape}');
+      await user.click(within(dialog).getByRole('button', { name: 'Close' }));
+      expect(screen.getByRole('dialog', { name: 'Pay online' })).toBeInTheDocument();
+
+      await user.click(within(dialog).getByRole('button', { name: 'Simulate unconfirmed capture' }));
+      expect(screen.getByRole('alert')).toHaveTextContent("We couldn't confirm your payment.");
+      // The numbers may be out of date and the money may have moved: no pay buttons until Trips is checked.
+      expect(within(dialog).queryByTestId('paypal')).not.toBeInTheDocument();
+      expect(harness.refresh).toHaveBeenCalledWith({ force: true });
+      await user.click(within(dialog).getByRole('button', { name: 'Close and check Trips' }));
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
 
     it('starts the fee box unchecked when the setting says so', async () => {

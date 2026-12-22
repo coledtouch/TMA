@@ -95,9 +95,10 @@ export function requestCode(ctx: Ctx, params: v.Params): { sent: true; devCode?:
   const secret = requireSecret(ctx);
   // The demo signs in with one tap over and over; the real limit only matters when email is sent.
   const perHour = ctx.s.mode === 'demo' ? 100 : CODES_PER_HOUR;
-  rateLimit(ctx, `otp-rl:${email}`, perHour, 3600, 'Too many codes requested for this email. Please wait an hour and try again.');
+  const tooManyForEmail = 'Too many codes requested for this email. Please wait an hour and try again.';
 
   if (ctx.s.mode === 'demo') {
+    rateLimit(ctx, `otp-rl:${email}`, perHour, 3600, tooManyForEmail);
     const devCode = newCode(ctx);
     storeCode(ctx, secret, email, devCode);
     return { sent: true, devCode };
@@ -127,6 +128,10 @@ export function requestCode(ctx: Ctx, params: v.Params): { sent: true; devCode?:
       throw err;
     }
   }
+  // After the limits on new emails, which keep one shared counter: this one writes a cache entry
+  // per address, and the cache holds about 1,000. Counted first, a script inventing addresses
+  // could fill it and push out the sign-in codes families are waiting on and the counters above.
+  rateLimit(ctx, `otp-rl:${email}`, perHour, 3600, tooManyForEmail);
 
   const code = newCode(ctx);
   const settings = ctx.m.settings();

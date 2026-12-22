@@ -28,7 +28,10 @@ export interface PayPalCheckoutProps {
   settings: PublicSettings;
   order: PayPalOrder;
   onPaid(payment: Payment): void;
-  onError(message: string): void;
+  /** `uncertain`: the buyer approved but the capture got no clear answer, so the money may have moved. */
+  onError(message: string, detail?: { uncertain: boolean }): void;
+  /** True while an approved payment is being captured: the sheet must stay open to show how it ends. */
+  onProcessing?(busy: boolean): void;
 }
 
 const DEMO_CLIENT_ID = 'demo';
@@ -61,6 +64,11 @@ function captureErrorMessage(err: unknown): string {
     return err.message;
   }
   return CAPTURE_UNCERTAIN;
+}
+
+function reportCaptureError(props: PayPalCheckoutProps, err: unknown): void {
+  const message = captureErrorMessage(err);
+  props.onError(message, { uncertain: message === CAPTURE_UNCERTAIN });
 }
 
 /** Pause before asking the server once more about a capture with no clear answer. */
@@ -214,12 +222,15 @@ function LiveButtons({
           },
           onApprove: async ({ orderID }) => {
             if (alive.current) setStatus('processing');
+            latest.current.onProcessing?.(true);
             try {
               const { payment } = await captureWithRetry(latest.current.api, orderID);
               if (alive.current) setNote('Payment received — thank you!');
+              latest.current.onProcessing?.(false);
               latest.current.onPaid(payment);
             } catch (err) {
-              latest.current.onError(captureErrorMessage(err));
+              latest.current.onProcessing?.(false);
+              reportCaptureError(latest.current, err);
             } finally {
               if (alive.current) setStatus('ready');
             }
@@ -323,10 +334,14 @@ function DemoButtons({ latest }: { latest: { current: PayPalCheckoutProps } }) {
     try {
       const { orderId } = await api.call('payment.createOrder', orderParams(order));
       phase = 'capture';
+      latest.current.onProcessing?.(true);
       const { payment } = await captureWithRetry(api, orderId);
+      latest.current.onProcessing?.(false);
       latest.current.onPaid(payment);
     } catch (err) {
-      latest.current.onError(phase === 'create' ? createErrorMessage(err) : captureErrorMessage(err));
+      latest.current.onProcessing?.(false);
+      if (phase === 'create') latest.current.onError(createErrorMessage(err));
+      else reportCaptureError(latest.current, err);
     } finally {
       busyRef.current = false;
       if (alive.current) setBusy(null);

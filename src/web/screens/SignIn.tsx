@@ -11,6 +11,7 @@ import { TextField } from '../components/Field';
 import { Icon } from '../components/Icon';
 import { useToast } from '../hooks/toast';
 import { canExitDemo, enterDemo, exitDemo } from '../lib/mode';
+import { readJson, removeItem, writeJson } from '../lib/storage';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -26,16 +27,38 @@ function newFamilyEmail(): string {
 
 type Step = { kind: 'email' } | { kind: 'code'; email: string; devCode?: string };
 
+/**
+ * The code step survives a reload. On an iPhone the Home Screen app often starts over when the
+ * parent comes back from Mail with the code; asking for another code would cancel the one in hand.
+ * Only the email and when the code was sent are kept, for as long as a code lasts.
+ */
+const PENDING_KEY = 'tma.signin.pending';
+const PENDING_MAX_AGE_MS = 10 * 60 * 1000;
+
+function readPendingEmail(): string | null {
+  const pending = readJson<{ email?: unknown; sentAt?: unknown }>(PENDING_KEY);
+  if (!pending || typeof pending.email !== 'string' || typeof pending.sentAt !== 'number') return null;
+  const age = Date.now() - pending.sentAt;
+  if (age < 0 || age >= PENDING_MAX_AGE_MS || !EMAIL_RE.test(pending.email)) {
+    removeItem(PENDING_KEY);
+    return null;
+  }
+  return pending.email;
+}
+
 export function SignIn({ api, onSignedIn }: { api: ApiClient; onSignedIn(email: string, token: string): void }) {
   const toast = useToast();
-  const [step, setStep] = useState<Step>({ kind: 'email' });
-  const [email, setEmail] = useState('');
+  const demo = api.mode === 'demo';
+  const [step, setStep] = useState<Step>(() => {
+    const pending = demo ? null : readPendingEmail();
+    return pending ? { kind: 'code', email: pending } : { kind: 'email' };
+  });
+  const [email, setEmail] = useState(() => (step.kind === 'code' ? step.email : ''));
   const [code, setCode] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const emailRef = useRef<HTMLInputElement>(null);
   const codeRef = useRef<HTMLInputElement>(null);
-  const demo = api.mode === 'demo';
   const exitable = canExitDemo(api.mode);
 
   useEffect(() => {
@@ -58,6 +81,7 @@ export function SignIn({ api, onSignedIn }: { api: ApiClient; onSignedIn(email: 
     setError(null);
     try {
       const res = await api.call('auth.requestCode', { email: normalized });
+      if (!demo && !res.devCode) writeJson(PENDING_KEY, { email: normalized, sentAt: Date.now() });
       return { email: normalized, devCode: res.devCode };
     } catch (err) {
       showError(errorMessage(err));
@@ -77,6 +101,7 @@ export function SignIn({ api, onSignedIn }: { api: ApiClient; onSignedIn(email: 
     setError(null);
     try {
       const res = await api.call('auth.verifyCode', { email: address, code: digits });
+      removeItem(PENDING_KEY);
       onSignedIn(address, res.token);
       return true;
     } catch (err) {
@@ -243,6 +268,7 @@ export function SignIn({ api, onSignedIn }: { api: ApiClient; onSignedIn(email: 
                   className="btn btn-link"
                   disabled={busy}
                   onClick={() => {
+                    removeItem(PENDING_KEY);
                     setStep({ kind: 'email' });
                     setCode('');
                     setError(null);

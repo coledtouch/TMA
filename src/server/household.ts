@@ -239,9 +239,27 @@ function updateHousehold(ctx: Ctx, email: string, family: FamilyRec, input: { gu
   const current = ctx.m.studentsOfFamily(family.id);
   const updates: Array<{ rec: StudentRec; input: StudentInput }> = [];
   const added: StudentInput[] = [];
+  const withIds = new Set(input.students.filter((s) => s.id).map((s) => idKey(s.id as string)));
+  const claimed = new Set<string>();
+  const nameKey = (first: string, last: string) => `${first.trim().toLowerCase()}|${last.trim().toLowerCase()}`;
   for (const s of input.students) {
     if (!s.id) {
-      added.push(s);
+      // The same save sent twice (the first answer was lost to a timeout or a locked phone, so the
+      // form still holds the student without an id): a student of that name is already waiting
+      // for review here. Update that row instead of adding a second one for the treasurer to clean up.
+      const twin = current.find(
+        (c) =>
+          c.status === 'Pending' &&
+          !withIds.has(idKey(c.id)) &&
+          !claimed.has(idKey(c.id)) &&
+          nameKey(c.firstName, c.lastName) === nameKey(s.firstName, s.lastName),
+      );
+      if (twin) {
+        claimed.add(idKey(twin.id));
+        updates.push({ rec: twin, input: s });
+      } else {
+        added.push(s);
+      }
       continue;
     }
     const rec = current.find((c) => idKey(c.id) === idKey(s.id));

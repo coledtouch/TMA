@@ -106,6 +106,14 @@ describe('App', () => {
     expect(screen.getByRole('article', { name: 'Avery Thompson' })).toHaveTextContent('$640.00');
   });
 
+  it('ignores a cache saved by an older release that lacks a list the screens read', async () => {
+    const { events: _events, ...old } = makeBootstrap();
+    localStorage.setItem(CACHE_KEY, JSON.stringify({ savedAt: '2026-10-20T13:00:00.000Z', data: old }));
+    renderApp({ 'me.bootstrap': () => makeBootstrap() });
+    expect(screen.getByText('Loading your TMA info…')).toBeInTheDocument();
+    expect(await screen.findByRole('article', { name: 'Avery Thompson' })).toBeInTheDocument();
+  });
+
   it('ignores a cache that belongs to someone else', async () => {
     const other = makeBootstrap();
     other.me = { ...other.me, email: 'someone@example.com' };
