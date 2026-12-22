@@ -152,7 +152,8 @@ function InstallCard() {
         </h2>
         <ol className="steps">
           <li>
-            Tap the <strong>Share</strong> button <Icon name="share" size={16} /> in Safari.
+            Open this page in <strong>Safari</strong>, then tap the <strong>Share</strong> button{' '}
+            <Icon name="share" size={16} />.
           </li>
           <li>
             Choose <strong>Add to Home Screen</strong> <Icon name="addSquare" size={16} />.

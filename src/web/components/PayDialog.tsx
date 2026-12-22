@@ -3,7 +3,7 @@
  * card), with an optional fee contribution so 100% reaches the student's
  * trip. When online payments are off, only "Other ways to pay" is shown.
  */
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { grossUpCents, parseAmountInput } from '../../shared/money';
 import type { ActivityAccount, Cents, Payment, PublicSettings, StudentSummary } from '../../shared/types';
 import { useApp } from '../hooks/app-context';
@@ -78,6 +78,20 @@ export function PayDialog({
   const [amount, setAmount] = useState(() => centsToInput(defaultPaymentCents(settings, account)));
   const [coverFee, setCoverFee] = useState(settings.feeCoverDefault);
   const [payError, setPayError] = useState<string | null>(null);
+  // While an approved payment is being captured the sheet stays open: closed, a decline or a
+  // "couldn't confirm" would have nowhere to show.
+  const processing = useRef(false);
+  // The capture got no clear answer: the money may have moved, so no second payment from here.
+  const [unconfirmed, setUnconfirmed] = useState(false);
+  const close = () => {
+    if (!processing.current) onClose();
+  };
+
+  function onCheckoutError(message: string, detail?: { uncertain: boolean }) {
+    setPayError(message);
+    if (detail) void refresh({ force: true }); // after approval: what is left to pay may have changed
+    if (detail?.uncertain) setUnconfirmed(true);
+  }
 
   const cents = parseAmountInput(amount);
   const amountError = online ? paymentAmountError(cents, settings, account) : null;
@@ -100,7 +114,7 @@ export function PayDialog({
     <Dialog
       open
       title={online ? 'Pay online' : 'How to pay'}
-      onClose={onClose}
+      onClose={close}
       description={
         <>
           {first} has <strong>{formatCents(account.remainingCents)}</strong> left to pay for {account.activityName}.
@@ -168,7 +182,11 @@ export function PayDialog({
           ) : null}
 
           <div className="paypal-slot">
-            {settledCents !== null && settledCents === validCents ? (
+            {unconfirmed ? (
+              <button type="button" className="btn btn-secondary btn-block" onClick={onClose}>
+                Close and check Trips
+              </button>
+            ) : settledCents !== null && settledCents === validCents ? (
               <PayPalCheckout
                 key={`${settledCents}:${coverFee ? 1 : 0}`}
                 api={api}
@@ -180,7 +198,10 @@ export function PayDialog({
                   coverFee,
                 }}
                 onPaid={onPaid}
-                onError={setPayError}
+                onError={onCheckoutError}
+                onProcessing={(busy) => {
+                  processing.current = busy;
+                }}
               />
             ) : (
               <p className="muted small center">

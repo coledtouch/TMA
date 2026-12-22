@@ -2,7 +2,7 @@
  * Balances and activity accounts (ARCHITECTURE.md §3 "Computations").
  *
  *   balance(student)   = Σ ledger amounts for the student (any activity)
- *   pending(student)   = Σ Pending redemption requests
+ *   pending(student)   = Σ Pending redemption requests (and ones approved in the sheet, not yet posted)
  *   available(student) = max(0, balance − pending)
  *   per enrollment:  paidFromFunds = −Σ ledger amounts for that activity
  *                    paidDirect    = Σ Completed payments for that activity
@@ -29,6 +29,12 @@ export interface BooksInput {
   ledger: readonly LedgerEntry[];
   payments: readonly Payment[];
   redemptions: readonly RedemptionRequest[];
+  /**
+   * Requests approved in the sheet whose Ledger row the sync has not posted yet. They are reserved
+   * like Pending ones: otherwise the funds would look free again for the 15 to 30 minutes between
+   * the treasurer typing "Approved" and the posting, and could be requested and approved twice.
+   */
+  awaitingPosting?: readonly RedemptionRequest[];
   enrollments: readonly Enrollment[];
   activities: readonly Activity[];
 }
@@ -64,11 +70,13 @@ export class Books {
       if (p.status === 'Completed') add(this.directByPair, pairKey(p.studentId, p.activityId), p.amountCents);
       else if (p.status === 'Pending') add(this.clearingByPair, pairKey(p.studentId, p.activityId), p.amountCents);
     }
-    for (const r of input.redemptions) {
-      if (r.status !== 'Pending' || !r.studentId) continue;
+    const reserve = (r: RedemptionRequest) => {
+      if (!r.studentId) return;
       add(this.pendingByStudent, idKey(r.studentId), r.amountCents);
       if (r.activityId) add(this.pendingByPair, pairKey(r.studentId, r.activityId), r.amountCents);
-    }
+    };
+    for (const r of input.redemptions) if (r.status === 'Pending') reserve(r);
+    for (const r of input.awaitingPosting ?? []) if (r.status === 'Approved') reserve(r);
     for (const e of input.enrollments) {
       const key = idKey(e.studentId);
       let byActivity = this.enrollmentsByStudent.get(key);

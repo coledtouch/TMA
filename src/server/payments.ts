@@ -158,7 +158,17 @@ export function captureOrder(ctx: Ctx, email: string, params: v.Params): { payme
   // (Not after an unconfirmed capture: that payment may be what was recorded meanwhile, and asking
   // PayPal again with the same PayPal-Request-Id can't charge twice.)
   if (!order.captureId && !order.unconfirmed) {
-    const left = ctx.m.books().account(order.studentId, order.activityId)?.remainingCents ?? 0;
+    const account = ctx.m.books().account(order.studentId, order.activityId);
+    // The order is good for hours: since it was created the student may have been withdrawn or the
+    // activity closed. Not capturing means no charge for a trip they are no longer on.
+    if (!account || account.enrollmentStatus !== 'Going' || activity?.status !== 'Open') {
+      ctx.log('payment', `${orderId}: not captured; ${order.studentId} is no longer going on ${order.activityId}, or it is closed`);
+      fail(
+        'PAYMENT_FAILED',
+        `${firstName} is no longer signed up as going on ${activityName}, or it has closed, so this payment was stopped and you were not charged. Please contact TMA.`,
+      );
+    }
+    const left = account.remainingCents;
     if (order.amountCents > left) {
       ctx.log('payment', `${orderId}: not captured; ${formatCents(order.amountCents)} is more than the ${formatCents(left)} left for ${order.studentId} / ${order.activityId}`);
       fail(

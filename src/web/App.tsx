@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { withAuthGuard, type ApiClient } from './api/client';
 import { AppShell } from './components/AppShell';
 import { DemoStrip } from './components/DemoStrip';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { Icon } from './components/Icon';
 import { PushBanner } from './components/PushBanner';
 import { ErrorState, SkeletonCards } from './components/States';
@@ -44,10 +45,12 @@ const TITLES: Record<Route['name'], string> = {
 
 export function App({ api }: { api: ApiClient }) {
   return (
-    <ToastProvider>
-      <UpdateBanner />
-      <Root api={api} />
-    </ToastProvider>
+    <ErrorBoundary mode={api.mode}>
+      <ToastProvider>
+        <UpdateBanner />
+        <Root api={api} />
+      </ToastProvider>
+    </ErrorBoundary>
   );
 }
 
@@ -149,7 +152,9 @@ function SignedIn({ api, session }: { api: ApiClient; session: Session }) {
       {boot.stale && boot.savedAt ? (
         <div className="offline-banner" role="status">
           <Icon name="alert" size={16} />
-          <span>Offline: showing info from {formatDateTime(boot.savedAt)}</span>
+          <span>
+            {boot.offline ? 'Offline' : "Couldn't update"}: showing info from {formatDateTime(boot.savedAt)}
+          </span>
           <button type="button" className="btn btn-link btn-sm" onClick={() => void refresh({ force: true })}>
             Retry
           </button>
@@ -165,7 +170,15 @@ function SignedIn({ api, session }: { api: ApiClient; session: Session }) {
           <Screen route={route} />
         </AppContext.Provider>
       ) : boot.error ? (
-        <ErrorState message={boot.error} onRetry={() => void refresh({ force: true })} />
+        <>
+          <ErrorState message={boot.error} onRetry={() => void refresh({ force: true })} />
+          <p className="error-state-alt">
+            Signed in as {session.email}.{' '}
+            <button type="button" className="btn btn-link" onClick={() => void signOut()}>
+              Sign out
+            </button>
+          </p>
+        </>
       ) : (
         <SkeletonCards count={2} label="Loading your TMA info…" />
       )}

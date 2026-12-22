@@ -2381,3 +2381,35 @@ ul.callout {
     animation-iteration-count: infinite !important;
   }
 }
+
+/* ---------------------------------------------------------------- crash screen, load-error sign-out */
+
+.crash {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 12px;
+  min-height: 100dvh;
+  padding: 24px;
+}
+
+.crash-title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: var(--text-2xl);
+}
+
+.crash-text {
+  margin: 0 0 8px;
+  max-width: 34ch;
+  color: var(--ink-2);
+}
+
+.error-state-alt {
+  margin: 4px 0 0;
+  text-align: center;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}

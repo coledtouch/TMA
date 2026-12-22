@@ -298,7 +298,8 @@ export function allRecipients(ctx: Ctx): string[] {
   for (const f of ctx.m.families()) if (f.status !== 'Inactive') out.push(...familyRecipients(f));
   ctx.m.preferences().forEach((_, email) => out.push(email));
   for (const d of ctx.m.devices()) if (d.email) out.push(d.email);
-  return unique(out.filter(isEmail));
+  // Saved settings or a phone don't keep announcements coming to a household TMA made Inactive.
+  return unique(out.filter(isEmail)).filter((email) => ctx.m.familyForEmail(email)?.status !== 'Inactive');
 }
 
 export function notifyFamily(ctx: Ctx, family: FamilyRec | null, notice: Notice): DeliveryCounts {

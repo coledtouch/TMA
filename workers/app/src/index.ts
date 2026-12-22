@@ -20,6 +20,24 @@ const SECURITY_HEADERS: Record<string, string> = {
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), interest-cohort=()',
+  // Report-only for now: the browser logs what the policy would block and blocks nothing.
+  // Once a sandbox PayPal, Venmo and card checkout shows a clean console, rename the header to
+  // Content-Security-Policy. The app loads its own files, calls Apps Script (which redirects to
+  // googleusercontent.com) and loads PayPal's checkout; nothing else.
+  'Content-Security-Policy-Report-Only': [
+    "default-src 'self'",
+    "script-src 'self' https://*.paypal.com https://*.paypalobjects.com https://*.venmo.com",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: https://*.paypal.com https://*.paypalobjects.com https://*.venmo.com",
+    "connect-src 'self' https://script.google.com https://script.googleusercontent.com https://*.paypal.com https://*.paypalobjects.com https://*.venmo.com",
+    "frame-src https://*.paypal.com https://*.venmo.com",
+    "worker-src 'self'",
+    "manifest-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+  ].join('; '),
 };
 
 /** Files that must be revalidated so a new release reaches phones promptly. */

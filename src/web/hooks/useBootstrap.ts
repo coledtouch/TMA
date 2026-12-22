@@ -7,7 +7,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Bootstrap, IsoDateTime } from '../../shared/types';
-import { errorMessage, isApiError, type ApiClient } from '../api/client';
+import { errorMessage, isApiError, NETWORK_ERROR_MESSAGE, type ApiClient } from '../api/client';
 import { readJson, removeItem, storageKeys, writeJson, type StorageMode } from '../lib/storage';
 
 export const REFRESH_MIN_INTERVAL_MS = 60_000;
@@ -32,12 +32,36 @@ export function readCachedBootstrap(email: string | null, mode: StorageMode): Ca
     typeof cached.data !== 'object' ||
     !cached.data.me ||
     cached.data.me.email?.toLowerCase() !== email.trim().toLowerCase() ||
-    !Array.isArray(cached.data.students) ||
-    !cached.data.settings
+    !cached.data.settings ||
+    !cached.data.prefs ||
+    typeof cached.data.prefs !== 'object' ||
+    !LIST_FIELDS.every((field) => Array.isArray(cached.data[field]))
   ) {
     return null;
   }
   return cached;
+}
+
+/**
+ * Every list a screen reads without checking. A cache saved by an older release can lack one
+ * (a list added since), and rendering it would crash before the refresh that replaces it:
+ * such a cache is ignored. Add new Bootstrap lists here.
+ */
+const LIST_FIELDS = ['students', 'ledger', 'payments', 'redemptions', 'announcements', 'events', 'activities'] as const satisfies readonly (keyof Bootstrap)[];
+
+/** Forget every cached Bootstrap of this mode (after a crash: one of them may be what crashed the app). */
+export function clearAllCachedBootstraps(mode: StorageMode): void {
+  const prefix = storageKeys(mode).cachePrefix;
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith(prefix)) keys.push(key);
+    }
+    for (const key of keys) localStorage.removeItem(key);
+  } catch {
+    // Storage unavailable: nothing cached to clear.
+  }
 }
 
 export function writeCachedBootstrap(data: Bootstrap, savedAt: IsoDateTime, mode: StorageMode): void {
@@ -57,6 +81,8 @@ export interface BootstrapState {
   error: string | null;
   /** True when showing cached data because the last refresh failed. */
   stale: boolean;
+  /** With `stale`: the refresh failed because the phone has no connection (not because TMA's server had a problem). */
+  offline: boolean;
 }
 
 export interface BootstrapApi extends BootstrapState {
@@ -75,6 +101,7 @@ export function useBootstrap(api: ApiClient, email: string | null, onUnauthorize
       loading: true,
       error: null,
       stale: false,
+      offline: false,
     };
   });
 
@@ -97,14 +124,15 @@ export function useBootstrap(api: ApiClient, email: string | null, onUnauthorize
       try {
         const data = await api.call('me.bootstrap', {});
         if (id !== seq.current) return; // superseded by a newer request or a mutation result
-        setState({ data, savedAt: new Date().toISOString(), loading: false, error: null, stale: false });
+        setState({ data, savedAt: new Date().toISOString(), loading: false, error: null, stale: false, offline: false });
       } catch (err) {
         if (id !== seq.current) return;
         if (isApiError(err, 'UNAUTHORIZED')) {
           onUnauthorizedRef.current();
           return;
         }
-        setState((s) => ({ ...s, loading: false, error: errorMessage(err), stale: s.data !== null }));
+        const offline = (typeof navigator !== 'undefined' && navigator.onLine === false) || errorMessage(err) === NETWORK_ERROR_MESSAGE;
+        setState((s) => ({ ...s, loading: false, error: errorMessage(err), stale: s.data !== null, offline }));
       } finally {
         if (inflight.current === id) inflight.current = 0;
       }
@@ -115,7 +143,7 @@ export function useBootstrap(api: ApiClient, email: string | null, onUnauthorize
   const replace = useCallback((data: Bootstrap) => {
     seq.current++; // drop any older in-flight response
     lastStart.current = Date.now();
-    setState({ data, savedAt: new Date().toISOString(), loading: false, error: null, stale: false });
+    setState({ data, savedAt: new Date().toISOString(), loading: false, error: null, stale: false, offline: false });
   }, []);
 
   const patch = useCallback((fn: (data: Bootstrap) => Bootstrap) => {

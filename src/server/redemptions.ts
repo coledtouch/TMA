@@ -183,7 +183,16 @@ export function decideRedemption(ctx: Ctx, adminEmail: string, params: v.Params)
     if (rec.amountCents > available) {
       conflict(`${name} only has ${formatCents(available)} available, less than the ${formatCents(rec.amountCents)} requested. Deny it or ask the family to request less.`);
     }
-    const remaining = books.account(rec.studentId, rec.activityId)?.remainingCents ?? 0;
+    const account = books.account(rec.studentId, rec.activityId);
+    const activity = ctx.m.activityById(rec.activityId);
+    // Things may have changed since the family asked: don't move funds to a trip the student left.
+    if (!account || account.enrollmentStatus !== 'Going') {
+      conflict(`${name} is no longer signed up as going on this activity. Deny the request, or fix the Enrollments tab first.`);
+    }
+    if (activity?.status !== 'Open') {
+      conflict('This activity is closed. Deny the request, or reopen the activity in the Activities tab first.');
+    }
+    const remaining = account.remainingCents;
     if (rec.amountCents > remaining) {
       conflict(`Only ${formatCents(remaining)} is left to pay on this activity, less than the ${formatCents(rec.amountCents)} requested.`);
     }

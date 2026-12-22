@@ -191,6 +191,37 @@ describe('admin.decideRedemption', () => {
     expect(h2.rows('Redemptions')[0].Status).toBe('Pending');
   });
 
+  it('keeps funds reserved between "Approved" typed in the sheet and the Ledger posting', () => {
+    const h = harness();
+    // The treasurer types Approved in the Redemptions tab; the sync posts the Ledger row 15 to 30 minutes later.
+    const row = h.services.db.tables.Redemptions?.find((r) => r.RequestID === 'R-7f3a9c21');
+    if (row) row.Status = 'Approved';
+    const token = h.signIn(PARENT);
+    const avery = h.ok('me.bootstrap', {}, token).students[0];
+    expect(avery).toMatchObject({ balanceCents: 64000, availableCents: 44000 });
+    // The $200 can't be asked for a second time in that window.
+    expect(h.err('redemption.request', { studentId: 'S0001', activityId: 'FL27', amountCents: 64000 }, token).message).toMatch(/available activity funds \(\$440\.00\)/);
+    // Once the Ledger row exists the request no longer counts twice.
+    h.services.db.tables.Ledger?.push({ Date: '2026-10-21', StudentID: 'S0001', Type: 'Redemption', Description: 'Applied to FL27', Amount: -200, ActivityID: 'FL27', Reference: 'R-7f3a9c21' });
+    expect(h.ok('me.bootstrap', {}, token).students[0]).toMatchObject({ balanceCents: 44000, availableCents: 44000 });
+  });
+
+  it('refuses to approve when the student is no longer going or the activity has closed', () => {
+    const h = harness();
+    const enrollment = h.services.db.tables.Enrollments?.find((r) => r.StudentID === 'S0001' && r.ActivityID === 'FL27');
+    if (enrollment) enrollment.Status = 'Withdrawn';
+    const admin = h.signIn(TREASURER);
+    expect(h.err('admin.decideRedemption', { id: 'R-7f3a9c21', decision: 'Approved' }, admin).message).toMatch(/no longer signed up as going/);
+    expect(h.rows('Ledger').some((r) => r.Reference === 'R-7f3a9c21')).toBe(false);
+    // Denying still works.
+    h.ok('admin.decideRedemption', { id: 'R-7f3a9c21', decision: 'Denied' }, admin);
+
+    const h2 = harness();
+    const activity = h2.services.db.tables.Activities?.find((r) => r.ActivityID === 'FL27');
+    if (activity) activity.Status = 'Closed';
+    expect(h2.err('admin.decideRedemption', { id: 'R-7f3a9c21', decision: 'Approved' }, h2.signIn(TREASURER)).message).toMatch(/activity is closed/);
+  });
+
   it('is admin-only and validates input', () => {
     const h = harness();
     expect(h.err('admin.decideRedemption', { id: 'R-7f3a9c21', decision: 'Approved' }, h.signIn(PARENT)).code).toBe('FORBIDDEN');

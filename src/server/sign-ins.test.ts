@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { TABLES } from '../shared/schema';
 import { mapSignIn, mergeSignIns, signInCount } from './data';
+import { VERIFY_LOCK_WAIT_MS } from './auth';
 import type { LockOptions, RowData } from './services';
 import {
   OPENED_EVERY_SECONDS,
@@ -196,16 +197,17 @@ describe('never in the way', () => {
     expect(h.ok('me.bootstrap', {}, token).me.familyId).toBe('F0002');
     expect(JSON.stringify(h.rows('Sign-ins'))).toBe(before);
     // The bootstrap right after tries once more, briefly, to add the skipped sign-in.
-    expect(waits).toEqual([SIGN_IN_LOCK_WAIT_MS, OPENED_LOCK_WAIT_MS]);
+    expect(waits).toEqual([VERIFY_LOCK_WAIT_MS, SIGN_IN_LOCK_WAIT_MS, OPENED_LOCK_WAIT_MS]);
     expect(SIGN_IN_LOCK_WAIT_MS).toBeLessThanOrEqual(5000);
     expect(OPENED_LOCK_WAIT_MS).toBeLessThanOrEqual(2000);
     expect(h.services.logs.filter((l) => l.level === 'error').map((l) => l.message)).toEqual([
+      'Sign-in code checked without the lock (busy)',
       'Could not note the sign-in (Sign-ins tab); skipped',
       'Could not note that the app was opened (Sign-ins tab); skipped',
     ]);
     // Later page loads wait for the retry time.
     h.ok('me.bootstrap', {}, token);
-    expect(waits).toHaveLength(2);
+    expect(waits).toHaveLength(3);
   });
 
   it('adds a skipped sign-in on the page load right after, once the lock is free', () => {
@@ -268,7 +270,7 @@ describe('never in the way', () => {
     h.services.withLock = <T>(fn: () => T): T => fn(); // free again
     h.services.setNow(later(11)); // past the 10-minute retry
     h.ok('me.bootstrap', {}, token);
-    expect(waits).toEqual([SIGN_IN_LOCK_WAIT_MS, OPENED_LOCK_WAIT_MS]);
+    expect(waits).toEqual([VERIFY_LOCK_WAIT_MS, SIGN_IN_LOCK_WAIT_MS, OPENED_LOCK_WAIT_MS]);
     expect(rowsFor(h, NGUYEN)).toEqual([
       { Email: NGUYEN, FamilyID: 'F0002', 'First Signed In': NOW, 'Last Signed In': NOW, 'Last Opened App': '2026-10-21T14:11:00.000Z', 'Sign-ins': 1 },
     ]);

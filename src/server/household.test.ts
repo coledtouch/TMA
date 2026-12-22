@@ -50,6 +50,31 @@ describe('household.save: sign-up', () => {
     expect(adminMail?.text).toContain('Sam Rivera & Alex Rivera (2 students). Review in the app.');
   });
 
+  it('adds no second copy of a student when the same sign-up is sent twice (the first answer was lost)', () => {
+    const h = harness();
+    const token = h.signIn(NEW_PARENT);
+    h.ok('household.save', signupInput(), token);
+    // The phone never saw the answer, so the form still holds both students without ids.
+    const again = h.ok('household.save', signupInput({ students: [...signupInput().students.map((s) => ({ ...s, grade: s.firstName === 'Mia' ? '10' : s.grade }))] }), token);
+    expect(again.students.map((s) => [s.student.id, s.student.firstName, s.student.grade])).toEqual([
+      ['S0007', 'Mia', '10'],
+      ['S0008', 'Leo', 'K'],
+    ]);
+    expect(h.rows('Students').filter((r) => r.FamilyID === 'F0004')).toHaveLength(2);
+    // Two different students of the same name in one save are still two students.
+    const twins = h.ok(
+      'household.save',
+      signupInput({
+        students: [
+          ...again.students.map((s) => ({ id: s.student.id, firstName: s.student.firstName, lastName: s.student.lastName, grade: s.student.grade, school: s.student.school, ensembles: s.student.ensembles })),
+          { firstName: 'Mia', lastName: 'Rivera', grade: '7', school: 'Middle School', ensembles: [] },
+        ],
+      }),
+      token,
+    );
+    expect(twins.students).toHaveLength(3);
+  });
+
   it('refuses when a guardian email already belongs to another household', () => {
     const h = harness();
     const token = h.signIn(NEW_PARENT);

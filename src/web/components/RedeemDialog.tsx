@@ -83,7 +83,8 @@ export function RedeemDialog({
     <Dialog
       open
       title="Use activity funds"
-      onClose={onClose}
+      // Not while the request is being sent: closed, a refusal would have nowhere to show.
+      onClose={busy ? () => undefined : onClose}
       description={
         <>
           Apply {first}'s activity funds to <strong>{account.activityName}</strong>.

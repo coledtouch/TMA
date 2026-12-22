@@ -50,6 +50,19 @@ describe('auth.requestCode', () => {
     h.ok('auth.requestCode', { email: PARENT });
   });
 
+  it('writes nothing to the cache for made-up addresses once new sign-ups are paused', () => {
+    const h = harness({ mailQuota: 500 });
+    for (let i = 0; i < NEW_EMAIL_CODES_PER_HOUR; i++) h.ok('auth.requestCode', { email: `new${i}@example.org` });
+    expect(h.err('auth.requestCode', { email: 'one-more@example.org' }).code).toBe('RATE_LIMITED');
+    const cache = h.services.cache as unknown as { size(): number };
+    const size = cache.size();
+    for (let i = 0; i < 50; i++) expect(h.err('auth.requestCode', { email: `flood${i}@example.org` }).code).toBe('RATE_LIMITED');
+    // A script inventing addresses can't fill the cache and push out the codes families are waiting on.
+    expect(cache.size()).toBe(size);
+    // Verified families still get their codes.
+    h.ok('auth.requestCode', { email: PARENT });
+  });
+
   it('answers NOT_CONFIGURED without a TOKEN_SECRET', () => {
     const h = harness({ secrets: {} });
     h.services.secrets.set('TOKEN_SECRET', '');

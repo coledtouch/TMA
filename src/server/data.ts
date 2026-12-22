@@ -137,8 +137,11 @@ export function recordStatus(value: unknown, fallback: RecordStatus): RecordStat
   const s = lettersOnly(str(value));
   if (!s) return fallback;
   if (s === 'active' || s === 'verified' || s === 'approved') return 'Active';
-  if (s === 'pending' || s === 'new' || s === 'review') return 'Pending';
-  if (['inactive', 'archived', 'merged', 'rejected', 'graduated', 'left', 'closed', 'removed'].includes(s)) {
+  if (['pending', 'new', 'review', 'unverified', 'notverified', 'notapproved', 'waiting', 'hold', 'onhold'].includes(s)) return 'Pending';
+  // Words a treasurer may type to turn someone down must never read as "verified".
+  if (
+    ['inactive', 'archived', 'merged', 'rejected', 'graduated', 'left', 'closed', 'removed', 'denied', 'declined', 'blocked', 'spam', 'duplicate', 'no'].includes(s)
+  ) {
     return 'Inactive';
   }
   return fallback;
@@ -148,7 +151,9 @@ export function enrollmentStatus(value: unknown): EnrollmentStatus {
   const s = lettersOnly(str(value));
   if (!s) return 'Going';
   if (s.startsWith('wait')) return 'Waitlist';
-  if (['withdrawn', 'withdrew', 'withdraw', 'cancelled', 'canceled', 'notgoing', 'dropped', 'no'].includes(s)) {
+  if (
+    ['withdrawn', 'withdrew', 'withdraw', 'cancelled', 'canceled', 'notgoing', 'notattending', 'dropped', 'drop', 'removed', 'quit', 'declined', 'refunded', 'out', 'no'].includes(s)
+  ) {
     return 'Withdrawn';
   }
   return 'Going';
@@ -175,9 +180,10 @@ export function paymentMethod(value: unknown): PaymentMethod {
 export function paymentStatus(value: unknown): PaymentStatus {
   const s = lettersOnly(str(value));
   if (!s) return 'Completed';
-  if (s.startsWith('pend')) return 'Pending';
+  if (/^(pend|process|clearing|await|hold|onhold|notreceived|unpaid|notpaid)/.test(s)) return 'Pending';
   if (s.startsWith('refund')) return 'Refunded';
-  if (/^(fail|declin|void|cancel|bounce|reject)/.test(s)) return 'Failed';
+  // A returned check must never count as paid.
+  if (/^(fail|declin|void|cancel|bounce|reject|nsf|return|chargeback|chargedback|revers|disput|insufficient|stopped|stoppayment)/.test(s)) return 'Failed';
   return 'Completed';
 }
 
@@ -820,12 +826,21 @@ export class Model {
     return this.redemptions().find((r) => idKey(r.id) === key) ?? null;
   }
 
+  /** Approved in the sheet, not yet handled by the sync (no Notified), and no Ledger row carries the request ID. */
+  private redemptionsAwaitingPosting(): RedemptionRec[] {
+    const waiting = this.redemptions().filter((r) => r.status === 'Approved' && !r.notifiedAt && r.amountCents > 0);
+    if (waiting.length === 0) return waiting;
+    const posted = new Set(this.ledger().map((l) => (l.reference ? idKey(l.reference) : '')));
+    return waiting.filter((r) => !posted.has(idKey(r.id)));
+  }
+
   books(): Books {
     return this.memo('books', [...REFS, 'Enrollments', 'Ledger', 'Payments', 'Redemptions'], () =>
       computeBooks({
         ledger: this.ledger(),
         payments: this.payments(),
         redemptions: this.redemptions(),
+        awaitingPosting: this.redemptionsAwaitingPosting(),
         enrollments: this.enrollments(),
         activities: this.activities(),
       }),

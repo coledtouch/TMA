@@ -29,6 +29,25 @@ function renderSignIn(api: ReturnType<typeof fakeApi>) {
 describe('SignIn', () => {
   afterEach(() => vi.unstubAllEnvs());
 
+  it('comes back to the code step after a reload, without asking for a new code', async () => {
+    localStorage.setItem('tma.signin.pending', JSON.stringify({ email: 'parent@example.com', sentAt: Date.now() - 60_000 }));
+    const api = fakeApi({ 'auth.verifyCode': () => ({ token: 'tok-2', expiresAt: '2027-01-01T00:00:00.000Z' }) }, 'live', null);
+    const { onSignedIn, user } = renderSignIn(api);
+    await user.type(await screen.findByLabelText('6-digit code'), '123456');
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+    expect(api.call).toHaveBeenCalledWith('auth.verifyCode', { email: 'parent@example.com', code: '123456' });
+    expect(api.call).not.toHaveBeenCalledWith('auth.requestCode', expect.anything());
+    expect(onSignedIn).toHaveBeenCalledWith('parent@example.com', 'tok-2');
+    expect(localStorage.getItem('tma.signin.pending')).toBeNull();
+  });
+
+  it('starts at the email step when the code that was sent has expired', () => {
+    localStorage.setItem('tma.signin.pending', JSON.stringify({ email: 'parent@example.com', sentAt: Date.now() - 11 * 60_000 }));
+    renderSignIn(fakeApi({}, 'live', null));
+    expect(screen.getByLabelText('Email address')).toBeInTheDocument();
+    expect(localStorage.getItem('tma.signin.pending')).toBeNull();
+  });
+
   it('signs in with email then code, auto-filling the demo code', async () => {
     const api = fakeApi(
       {

@@ -154,7 +154,7 @@ describe('PayPalCheckout (demo)', () => {
     });
     const first = setup(declined.api);
     await user.click(screen.getByRole('button', { name: 'PayPal (Demo)' }));
-    await waitFor(() => expect(first.onError).toHaveBeenCalledWith('PayPal declined the payment. Nothing was charged.'));
+    await waitFor(() => expect(first.onError).toHaveBeenCalledWith('PayPal declined the payment. Nothing was charged.', { uncertain: false }));
     first.unmount();
 
     const offline = fakeApi('demo', {
@@ -164,7 +164,7 @@ describe('PayPalCheckout (demo)', () => {
     });
     const second = setup(offline.api);
     await user.click(screen.getByRole('button', { name: 'PayPal (Demo)' }));
-    await waitFor(() => expect(second.onError).toHaveBeenCalledWith(expect.stringMatching(/couldn't confirm your payment/)), {
+    await waitFor(() => expect(second.onError).toHaveBeenCalledWith(expect.stringMatching(/couldn't confirm your payment/), { uncertain: true }), {
       timeout: CAPTURE_RETRY_DELAY_MS + 3000,
     });
     expect(second.onPaid).not.toHaveBeenCalled();

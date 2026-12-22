@@ -190,8 +190,10 @@ describe('me.bootstrap for pending and new families', () => {
     expect(b.family).toBeNull();
     expect(b.students).toEqual([]);
     expect(b.prefs.schools).toEqual([]);
-    // No interests yet -> sees all sent announcements.
-    expect(b.announcements).toHaveLength(3);
+    // No household TMA knows yet -> only what was sent to everyone (ARCHITECTURE.md §4), not a school's or group's news.
+    expect(b.announcements).toHaveLength(1);
+    expect(b.announcements.every((a) => a.audience.schools.length === 0 && a.audience.ensembles.length === 0)).toBe(true);
+    expect(b.events.every((e) => e.audience.schools.length === 0 && e.audience.ensembles.length === 0)).toBe(true);
   });
 
   it('never shows students of an inactive record or Inactive students', () => {

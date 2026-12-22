@@ -30,6 +30,13 @@ describe('tma-app front door', () => {
     expect(res.headers.get('ETag')).toBe('"abc"');
     expect(res.headers.get('X-Content-Type-Options')).toBe('nosniff');
     expect(res.headers.get('X-Frame-Options')).toBe('DENY');
+    // Report-only until a sandbox checkout has been watched with it (see src/index.ts).
+    expect(res.headers.get('Content-Security-Policy')).toBeNull();
+    const csp = res.headers.get('Content-Security-Policy-Report-Only') ?? '';
+    expect(csp).toContain("default-src 'self'");
+    expect(csp).toContain('https://script.google.com');
+    expect(csp).toContain('https://*.paypal.com');
+    expect(csp).toContain("frame-ancestors 'none'");
     expect(res.headers.get('Strict-Transport-Security')).toContain('max-age=');
   });
 
